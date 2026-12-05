@@ -17,7 +17,7 @@
   settings.onclick = () => { panel.hidden = !panel.hidden; };
   function start() {
     window.dataLayer = window.dataLayer || [];
-    const tag = (...args) => window.dataLayer.push(args);
+    function tag() { window.dataLayer.push(arguments); }
     tag('consent','default',{analytics_storage:'granted',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
     tag('js',new Date());
     tag('config',id,{send_page_view:false,allow_google_signals:false,allow_ad_personalization_signals:false,ignore_referrer:true,page_referrer:'',page_location:location.origin+location.pathname,page_title:'Koden Radio'});
