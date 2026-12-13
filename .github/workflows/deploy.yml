@@ -10,6 +10,11 @@ on:
         required: false
         default: main
 
+# One deploy at a time; never cancel one that is mid-flight.
+concurrency:
+  group: deploy-koden
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -38,7 +43,36 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-          # Shell-quoted (not just interpolated) since GEMINI_API_KEY is a
-          # secret whose contents this workflow doesn't control the shape of.
-          ssh -i ~/.ssh/deploy_key "$SSH_USER@$SSH_HOST" \
-            "REPO_REF=$(printf '%q' "$DEPLOY_REF") ADDR='kodenradio.uk' ADDR_ALIASES='www.kodenradio.uk' GEMINI_API_KEY=$(printf '%q' "$GEMINI_API_KEY") bash /opt/koden/deploy/install.sh"
+          # Last known-good commit, recorded before anything changes.
+          PREV="$(ssh -i ~/.ssh/deploy_key "$SSH_USER@$SSH_HOST" 'git -C /opt/koden rev-parse HEAD' || true)"
+          echo "previous commit: ${PREV:-unknown}"
+
+          install_ref() {
+            # Shell-quoted (not just interpolated) since GEMINI_API_KEY is a
+            # secret whose contents this workflow doesn't control the shape of.
+            ssh -i ~/.ssh/deploy_key "$SSH_USER@$SSH_HOST" \
+              "REPO_REF=$(printf '%q' "$1") ADDR='kodenradio.uk' ADDR_ALIASES='www.kodenradio.uk' GEMINI_API_KEY=$(printf '%q' "$GEMINI_API_KEY") bash /opt/koden/deploy/install.sh"
+          }
+
+          healthy() {
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              if curl -fsS --max-time 10 -o /dev/null https://kodenradio.uk/; then return 0; fi
+              sleep 5
+            done
+            return 1
+          }
+
+          if install_ref "$DEPLOY_REF" && healthy; then
+            echo "Deploy complete."
+            exit 0
+          fi
+
+          echo "::error::Deploy or health check failed."
+          if [ -n "$PREV" ]; then
+            echo "Rolling back to $PREV"
+            install_ref "$PREV" || true
+            if healthy; then echo "Rollback healthy."; else echo "::error::Rollback is NOT healthy; manual action needed."; fi
+          else
+            echo "::error::No previous commit recorded; cannot roll back automatically."
+          fi
+          exit 1
